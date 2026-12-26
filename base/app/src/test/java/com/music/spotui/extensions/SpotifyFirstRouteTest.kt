@@ -128,4 +128,51 @@ class SpotifyFirstRouteTest {
         )
         assertEquals(listOf("Spotify" to 0L, "preferred" to 3_000L), handoffs)
     }
+
+    @Test fun prebufferCompletesBeforeSpotifyPausesForHandoff() = runTest {
+        val events = mutableListOf<Pair<String, Long>>()
+        spotifyFirstRoute(
+            startSpotify = { events += "spotify" to testScheduler.currentTime },
+            resolve = { delay(500); "preferred" },
+            awaitPlaying = { delay(200); true },
+            prebuffer = { source ->
+                events += "prebuffer-start:$source" to testScheduler.currentTime
+                delay(400)
+                events += "prebuffer-ready:$source" to testScheduler.currentTime
+            },
+            handoff = { source -> events += "pause:$source" to testScheduler.currentTime; 900L },
+            isCurrent = { true },
+            startLocal = { source, position -> events += "local:$source@$position" to testScheduler.currentTime },
+        )
+        assertEquals(
+            listOf(
+                "spotify" to 0L,
+                "prebuffer-start:preferred" to 500L,
+                "prebuffer-ready:preferred" to 900L,
+                "pause:preferred" to 900L,
+                "local:preferred@900" to 900L,
+            ),
+            events,
+        )
+    }
+
+    @Test fun supersededDuringPrebufferNeverPausesSpotifyOrStartsLocal() = runTest {
+        var current = true
+        val ready = CompletableDeferred<Unit>()
+        val job = launch {
+            spotifyFirstRoute(
+                startSpotify = {},
+                resolve = { "preferred" },
+                awaitPlaying = { true },
+                prebuffer = { ready.await() },
+                handoff = { error("stale request paused Spotify after prebuffer") },
+                isCurrent = { current },
+                startLocal = { _, _ -> error("stale request started local after prebuffer") },
+            )
+        }
+        runCurrent()
+        current = false
+        ready.complete(Unit)
+        job.join()
+    }
 }
