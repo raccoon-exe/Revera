@@ -644,29 +644,9 @@ object LocalPlayer {
         continueIfLast(p)
     }
 
-    fun releaseHandoffDeck() { LocalHandoffDeck.release(handler) }
-    suspend fun prebufferForHandoff(track: LocalTrack, startMs: Long): Boolean = !CastPlayback.active && LocalHandoffDeck.prebuffer(
-        handler, track.id.toString(), createDeck = { build(main = false).also { it.mixVolume = 0f } },
-        prepareDeck = { d -> d.setMediaItem(item(track), startMs.coerceAtLeast(0L)); d.prepare() }, log = ::log)
-    /** Promote the pre-buffered deck without re-buffering, or fall back to [play] if not ready. */
-    fun playFromHandoff(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false) {
-        val start = if (list.isEmpty()) 0 else index.coerceIn(0, list.lastIndex)
-        val warm = if (list.isEmpty()) null else LocalHandoffDeck.takeReady(handler, list[start].id.toString())
-        val (all, fromSpotify) = if (warm == null || shuffle || list.singleOrNull()?.isRadio == true || !com.music.spotui.data.offline.OfflineStore.isOnline(Graph.app)) list to emptyList() else AccountSync.withRemoteQueue(list, start)
-        if (warm == null || list.isEmpty() || shuffle || fromSpotify.isNotEmpty()) { warm?.let { it.stop(); it.release() }; play(list, index, shuffle, context, contextUri, startMs, continues = continues); return }
-        MixedPlaylistQueue.clear(); endFade()
-        val pickedId = spotifyId(all[start]); if (SongPlayer.repeatMode.value == LocalRepeat.ONCE && (pickedId.isBlank() || pickedId != SongPlayer.nowPlaying.value.uri.substringAfterLast(':'))) SongPlayer.setRepeatMode(LocalRepeat.OFF)
-        val prev = exo; exo = warm; mainListener?.let { l -> prev?.removeListener(l) }; prev?.stop(); prev?.release()
-        deckEq?.release(); deckEq = if (com.music.spotui.automix.AutoMix.on && com.music.spotui.automix.AutoMix.djEq) com.music.spotui.automix.DeckEq.attach(warm.audioSessionId) else null
-        tracks.clear(); tracks.addAll(all); unshuffled = null; noFadeFor = -1; queued.clear(); playingQueued = null; radioSongs.clear(); forgetRadio()
-        this.continues = continues; listName = context ?: Graph.app.getString(app.myspoti.engine.R.string.local_files_title); localBrowseKey = null; listUri = contextUri; active.value = true
-        SongPlayer.pauseEngineForLocal(); YtmDownloadRadio.clear(); radioRetries = 0; handler.removeCallbacks(radioSteady)
-        val items = all.map(::item); if (start > 0) warm.addMediaItems(0, items.subList(0, start)); if (start + 1 < items.size) warm.addMediaItems(items.subList(start + 1, items.size))
-        warm.shuffleModeEnabled = false; replaying = null; repeat = SongPlayer.repeatMode.value; applyRepeat(warm)
-        warm.setAudioAttributes(audioAttributes, managesAudioFocus); warm.setHandleAudioBecomingNoisy(true); mainListener = listenerFor(warm).also(warm::addListener)
-        val target = startMs.coerceAtLeast(0L); if (kotlin.math.abs(warm.currentPosition - target) > LocalHandoffDeck.SEEK_TOLERANCE_MS) warm.seekTo(target)
-        LocalHandoffDeck.startRamp(handler, isCurrent = { exo === warm && active.value }, setMixGain = { g -> warm.mixVolume = g }); warm.play(); continueIfLast(warm); publish(); log("handoff promoted warm deck at $target ms")
-    }
+    fun releaseHandoffDeck() = LocalHandoffDeck.release(handler)
+    suspend fun prebufferForHandoff(t: LocalTrack, s: Long) = !CastPlayback.active && LocalHandoffDeck.prebuffer(handler, t.id.toString(), createDeck = { build(false).also { it.mixVolume = 0f } }, prepareDeck = { d -> d.setMediaItem(item(t), s.coerceAtLeast(0L)); d.prepare() }, log = ::log)
+    fun playFromHandoff(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false) { val start = if (list.isEmpty()) 0 else index.coerceIn(0, list.lastIndex); val warm = if (list.isEmpty()) null else LocalHandoffDeck.takeReady(handler, list[start].id.toString()); val (all, remote) = if (warm == null || shuffle || list.singleOrNull()?.isRadio == true || !com.music.spotui.data.offline.OfflineStore.isOnline(Graph.app)) list to emptyList() else AccountSync.withRemoteQueue(list, start); if (warm == null || list.isEmpty() || shuffle || remote.isNotEmpty()) { warm?.let { it.stop(); it.release() }; play(list, index, shuffle, context, contextUri, startMs, continues = continues); return }; MixedPlaylistQueue.clear(); endFade(); val pid = spotifyId(all[start]); if (SongPlayer.repeatMode.value == LocalRepeat.ONCE && (pid.isBlank() || pid != SongPlayer.nowPlaying.value.uri.substringAfterLast(':'))) SongPlayer.setRepeatMode(LocalRepeat.OFF); exo?.let { o -> mainListener?.let(o::removeListener); o.stop(); o.release() }; exo = warm; deckEq?.release(); deckEq = if (com.music.spotui.automix.AutoMix.on && com.music.spotui.automix.AutoMix.djEq) com.music.spotui.automix.DeckEq.attach(warm.audioSessionId) else null; tracks.clear(); tracks.addAll(all); unshuffled = null; noFadeFor = -1; queued.clear(); playingQueued = null; radioSongs.clear(); forgetRadio(); this.continues = continues; listName = context ?: Graph.app.getString(app.myspoti.engine.R.string.local_files_title); localBrowseKey = null; listUri = contextUri; active.value = true; SongPlayer.pauseEngineForLocal(); YtmDownloadRadio.clear(); radioRetries = 0; handler.removeCallbacks(radioSteady); val items = all.map(::item); if (start > 0) warm.addMediaItems(0, items.subList(0, start)); if (start + 1 < items.size) warm.addMediaItems(items.subList(start + 1, items.size)); warm.shuffleModeEnabled = false; replaying = null; repeat = SongPlayer.repeatMode.value; applyRepeat(warm); warm.setAudioAttributes(audioAttributes, managesAudioFocus); warm.setHandleAudioBecomingNoisy(true); mainListener = listenerFor(warm).also(warm::addListener); val target = startMs.coerceAtLeast(0L); if (kotlin.math.abs(warm.currentPosition - target) > LocalHandoffDeck.SEEK_TOLERANCE_MS) warm.seekTo(target); LocalHandoffDeck.startRamp(handler, { exo === warm && active.value }) { warm.mixVolume = it }; warm.play(); continueIfLast(warm); publish(); log("handoff promoted warm deck at $target ms") }
 
     /** Back to Spotify: stop and forget the local queue. */
     fun stop() {
