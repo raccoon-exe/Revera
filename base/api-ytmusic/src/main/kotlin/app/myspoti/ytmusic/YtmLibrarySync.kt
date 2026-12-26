@@ -26,7 +26,11 @@ class YtmLibrarySync(private val api: InnerTube) {
     }
 
     suspend fun page(playlist: String?, cursor: String?): Slice {
-        val answer = if (cursor == null) api.browse(if (playlist == null) YtmLibrary.LIKED_MUSIC else "VL" + YtmLibrary.idOf(playlist, "playlist"))
+        val browseId = if (playlist == null) YtmLibrary.LIKED_MUSIC else {
+            val rawId = YtmLibrary.idOf(playlist, "playlist")
+            if (rawId.startsWith("VL")) rawId else "VL$rawId"
+        }
+        val answer = if (cursor == null) api.browse(browseId)
             else api.browseMore(cursor)
         // Missing expected content must not turn a refused/sign-in response into an empty library.
         check(answer["continuationContents"] != null || answer["onResponseReceivedActions"] != null ||

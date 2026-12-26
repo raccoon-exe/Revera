@@ -1975,6 +1975,7 @@ object SongPlayer {
                         }
                         matched != null
                     },
+                    prebuffer = { answer -> if (!current()) false else if (answer.stream.webVideoId != null) true else if (answer.index in answer.tracks.indices) LocalPlayer.prebufferForHandoff(answer.tracks[answer.index], (api.player.state.value?.takeIf { it.item?.uri == uri }?.positionAt(System.currentTimeMillis()) ?: 0L) + 300L, answer.stream) else false },
                     handoff = { answer ->
                         transportLock.withLock {
                             val spotify = MyspotiRuntime.spotify.player
@@ -1985,7 +1986,7 @@ object SongPlayer {
                             val length = state.item?.durationMs ?: return@withLock null
                             val streamLength = answer.stream.durationMs
                             if (length <= 0L || state.positionAt(System.currentTimeMillis()) >= length - HANDOFF_END_GUARD_MS ||
-                                (streamLength != null && kotlin.math.abs(streamLength - length) > HANDOFF_END_GUARD_MS)) return@withLock null
+                                (streamLength != null && kotlin.math.abs(streamLength - length) > HANDOFF_DURATION_TOLERANCE_MS)) return@withLock null
                             val position = kotlinx.coroutines.withTimeoutOrNull(HANDOFF_PAUSE_WAIT_MS) {
                                 try { api.player.pause() }
                                 catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -2018,18 +2019,13 @@ object SongPlayer {
                         spotifyFallbackId = null; fallbackRest = null
                         intendPaused(); playing = false // Already paused by the handoff.
                         val video = answer.stream.webVideoId
-                        if (video != null) {
-                            val list = songs?.takeIf { it.isNotEmpty() } ?: listOfNotNull(song)
-                            val picked = list.firstOrNull { it.spotifyTrackId == trackId } ?: song ?: list.first()
-                            YtmWebPlayback.startSource(picked, list, video, contextUri, context, position, shuffle)
-                        } else {
-                            LocalPlayer.play(answer.tracks, answer.index, shuffle, context, contextUri, position, continues = true)
-                        }
+                        if (video != null) { LocalPlayer.releaseHandoffDeck(); val list = songs?.takeIf { it.isNotEmpty() } ?: listOfNotNull(song); val picked = list.firstOrNull { it.spotifyTrackId == trackId } ?: song ?: list.first(); YtmWebPlayback.startSource(picked, list, video, contextUri, context, position, shuffle) }
+                        else LocalPlayer.playFromHandoff(answer.tracks, answer.index, shuffle, context, contextUri, position, continues = true)
                         AppLog.d("audio: Spotify-first handoff after ${SystemClock.elapsedRealtime() - issuedAt} ms")
                     },
                 )
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { Log.w(TAG, "Spotify-first handoff failed: ${e.javaClass.simpleName}") }
+            catch (e: Exception) { Log.w(TAG, "Spotify-first handoff failed: ${e.javaClass.simpleName}") } finally { ExtensionAudio.clearHandoff(trackId); if (ownsRequest()) LocalPlayer.releaseHandoffDeck() }
         }
         return true
     }
@@ -2038,6 +2034,7 @@ object SongPlayer {
     private const val HANDOFF_RESOLVE_WAIT_MS = 25_000L
     private const val HANDOFF_PAUSE_WAIT_MS = 3_000L
     private const val HANDOFF_END_GUARD_MS = 5_000L
+    private const val HANDOFF_DURATION_TOLERANCE_MS = 15_000L
 
     private fun sameCurrentTrack(uri: String, before: PlayerState?, current: PlayerState?): Boolean =
         before != null && current != null && current.item?.uri == uri &&

@@ -248,7 +248,20 @@ object ExtensionAudio {
     }
 
     /** [stream], from the source picked for it in the player (SongPlayer.switchSource), is the song [trackId]'s audio from now on. */
-    fun use(trackId: String, stream: AudioStream) = keep(trackId, stream)
+    private val stagedHandoff = ConcurrentHashMap<String, AudioStream>()
+
+    internal fun stageHandoff(trackId: String, stream: AudioStream) {
+        if (trackId.isNotBlank()) stagedHandoff[trackId] = stream
+    }
+
+    internal fun clearHandoff(trackId: String) {
+        if (trackId.isNotBlank()) stagedHandoff.remove(trackId)
+    }
+
+    fun use(trackId: String, stream: AudioStream) {
+        stagedHandoff.remove(trackId)
+        keep(trackId, stream)
+    }
 
     internal fun hasFreshAnswer(trackId: String): Boolean {
         Saved.load()
@@ -351,6 +364,10 @@ object ExtensionAudio {
             it.fresh && com.music.spotui.data.preferences.LosslessWifiPref.allows(it.stream) &&
                 (pinned == null || it.stream.providerId == pinned)
         }?.let { return nativeStream(it.stream) }
+        if (!again) stagedHandoff[key]?.takeIf {
+            com.music.spotui.data.preferences.LosslessWifiPref.allows(it) &&
+                (pinned == null || it.providerId == pinned)
+        }?.let { return nativeStream(it) }
         // The song skipped to while its ask ahead is still out: that answer is waited for rather
         // than a second ask (which cost the source a request and the song seconds); only a miss
         // ahead is asked again, as the song now plays.

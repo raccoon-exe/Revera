@@ -48,15 +48,20 @@ object LibrarySyncRuntime {
             PeriodicWorkRequestBuilder<LibrarySyncWorker>(2, TimeUnit.HOURS).setConstraints(constraints).build())
     }
 
-    suspend fun allowed(job: SyncJob): Boolean {
-        if (com.music.spotui.data.DataSaver.active) return false
+    fun blockedReason(job: SyncJob): String? {
+        if (com.music.spotui.data.DataSaver.active) return "Paused while Data Saver is on"
         val cm = Graph.app.getSystemService(ConnectivityManager::class.java)
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
-        if (!job.wifiCharging) return true
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "Waiting for an internet connection"
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return "Waiting for an internet connection"
+        if (!job.wifiCharging) return null
         val battery = Graph.app.getSystemService(android.os.BatteryManager::class.java)
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && battery.isCharging
+        if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || !battery.isCharging) {
+            return "Waiting for Wi-Fi and charging (turn off \"Only on Wi-Fi and while charging\" to run now)"
+        }
+        return null
     }
+
+    suspend fun allowed(job: SyncJob): Boolean = blockedReason(job) == null
 
     suspend fun run(manual: Boolean) {
         if (!lock.tryLock()) return
@@ -80,15 +85,26 @@ object LibrarySyncRuntime {
         database.sync().job()?.let { database.sync().save(it.copy(paused = false)) }
     }
 
+    suspend fun reset() = withContext(NonCancellable) {
+        running?.cancelAndJoin()
+        lock.withLock {
+            WorkManager.getInstance(Graph.app).cancelUniqueWork("library-backup")
+            database.clearAllTables()
+        }
+    }
+
     suspend fun refresh() = lock.withLock {
         LibrarySyncEngine.refresh(database, System.currentTimeMillis())
         database.sync().job()?.let { database.sync().save(it.copy(paused = false)) }
     }
 
     suspend fun configure(fast: Boolean, wifiCharging: Boolean) {
-        pause()
+        val wasPaused = database.sync().job()?.paused ?: false
+        running?.cancelAndJoin()
         lock.withLock {
-            database.sync().job()?.let { database.sync().save(it.copy(fast = fast, wifiCharging = wifiCharging)) }
+            database.sync().job()?.let {
+                database.sync().save(it.copy(fast = fast, wifiCharging = wifiCharging, paused = wasPaused))
+            }
             schedule(Graph.app, wifiCharging)
         }
     }

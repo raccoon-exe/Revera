@@ -588,6 +588,7 @@ object LocalPlayer {
     fun play(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false, paused: Boolean = false, keepMixedQueue: Boolean = false, browseKey: String? = null) {
         if (!keepMixedQueue) MixedPlaylistQueue.clear()
         if (list.isEmpty()) return
+        releaseHandoffDeck()
         // Another song picked: repeat once was for the song left.
         val shown = SongPlayer.nowPlaying.value.uri.substringAfterLast(':')
         val picked = list.getOrNull(index.coerceIn(0, list.lastIndex))?.let(::spotifyId).orEmpty()
@@ -643,8 +644,13 @@ object LocalPlayer {
         continueIfLast(p)
     }
 
+    fun releaseHandoffDeck() = LocalHandoffDeck.release(handler)
+    suspend fun prebufferForHandoff(t: LocalTrack, s: Long, stream: app.myspoti.extensions.AudioStream? = null): Boolean { val key = t.uri.takeIf { it.scheme == com.music.spotui.extensions.ExtensionAudio.SCHEME }?.lastPathSegment.orEmpty(); if (CastPlayback.active) return false; if (stream != null && key.isNotBlank()) com.music.spotui.extensions.ExtensionAudio.stageHandoff(key, stream); val ok = LocalHandoffDeck.prebuffer(handler, t.id.toString(), createDeck = { build(false).also { it.mixVolume = 0f } }, prepareDeck = { d -> d.setMediaItem(item(t), s.coerceAtLeast(0L)); d.prepare() }, log = ::log); if (!ok && stream != null && key.isNotBlank()) com.music.spotui.extensions.ExtensionAudio.clearHandoff(key); return ok }
+    fun playFromHandoff(list: List<LocalTrack>, index: Int, shuffle: Boolean = false, context: String? = null, contextUri: String = "", startMs: Long = 0L, continues: Boolean = false) = LocalHandoffDeck.promote(handler, list, index, shuffle, context, contextUri, startMs, continues, { com.music.spotui.data.offline.OfflineStore.isOnline(Graph.app) }, AccountSync::withRemoteQueue, { order, s -> LocalQueueOrder.shuffledWhole(order, s, isQueued) { it.shuffled() } }, { play(list, index, shuffle, context, contextUri, startMs, continues = continues) }, { warm, all, remote, start, unsh -> MixedPlaylistQueue.clear(); endFade(); val pid = spotifyId(all[start]); if (SongPlayer.repeatMode.value == LocalRepeat.ONCE && (pid.isBlank() || pid != SongPlayer.nowPlaying.value.uri.substringAfterLast(':'))) SongPlayer.setRepeatMode(LocalRepeat.OFF); exo?.let { o -> mainListener?.let(o::removeListener); o.stop(); o.release() }; exo = warm; deckEq?.release(); deckEq = if (com.music.spotui.automix.AutoMix.on && com.music.spotui.automix.AutoMix.djEq) com.music.spotui.automix.DeckEq.attach(warm.audioSessionId) else null; tracks.clear(); tracks.addAll(all); unshuffled = unsh?.filterNot(isQueued); noFadeFor = -1; queued.clear(); queued += remote; playingQueued = null; radioSongs.clear(); forgetRadio(); this.continues = continues; listName = context ?: Graph.app.getString(app.myspoti.engine.R.string.local_files_title); localBrowseKey = null; listUri = contextUri; active.value = true; SongPlayer.pauseEngineForLocal(); YtmDownloadRadio.clear(); radioRetries = 0; handler.removeCallbacks(radioSteady) }, ::item, { warm -> replaying = null; repeat = SongPlayer.repeatMode.value; applyRepeat(warm); warm.setAudioAttributes(audioAttributes, managesAudioFocus); warm.setHandleAudioBecomingNoisy(true); mainListener = listenerFor(warm).also(warm::addListener) }, { warm -> exo === warm && active.value }, { warm, gain -> warm.mixVolume = gain }, { warm, target -> continueIfLast(warm); publish(); log("handoff promoted warm deck at $target ms") })
+
     /** Back to Spotify: stop and forget the local queue. */
     fun stop() {
+        releaseHandoffDeck()
         if (!active.value) return
         CastPlayback.stop(back = false)
         endFade()
