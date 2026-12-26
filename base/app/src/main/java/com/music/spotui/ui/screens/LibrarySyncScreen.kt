@@ -47,6 +47,7 @@ fun LibrarySyncScreen(immersive: Boolean = false, back: () -> Unit) {
     var stats by remember { mutableStateOf(listOf(0, 0, 0, 0)) }
     val running by LibrarySyncRuntime.active.collectAsState()
     var imported by remember { mutableStateOf<String?>(null) }
+    var confirmReset by remember { mutableStateOf(false) }
     suspend fun checkSessions(services: List<String>): Boolean {
         val missing = withContext(Dispatchers.IO) {
             services.filter { service ->
@@ -153,6 +154,27 @@ fun LibrarySyncScreen(immersive: Boolean = false, back: () -> Unit) {
         confirmButton = { TextButton(onClick = { val text = imported!!; imported = null; action { LibrarySyncRuntime.import(text) } }) {
             Text(stringResource(R.string.library_sync_import))
         } }, dismissButton = { TextButton(onClick = { imported = null }) { Text(stringResource(android.R.string.cancel)) } })
+    if (confirmReset) AlertDialog(
+        onDismissRequest = { confirmReset = false },
+        title = { Text("Start over?") },
+        text = { Text("This clears the current paused transfer so you can scan and pick playlists again.") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirmReset = false
+                action {
+                    LibrarySyncRuntime.reset()
+                    withContext(Dispatchers.Main) {
+                        verified = false
+                        playlists = emptyList()
+                        selected = emptySet()
+                    }
+                }
+            }) { Text("Start over") }
+        },
+        dismissButton = {
+            TextButton(onClick = { confirmReset = false }) { Text(stringResource(android.R.string.cancel)) }
+        },
+    )
     val sections = mutableListOf<Pair<String, @Composable () -> Unit>>()
     if (!loaded) sections += "loading" to { LinearProgressIndicator(Modifier.fillMaxWidth()) }
     val current = job
@@ -234,6 +256,7 @@ fun LibrarySyncScreen(immersive: Boolean = false, back: () -> Unit) {
             if (!current.finished) SyncRow(stringResource(R.string.library_sync_now), immersive,
                 enabled = !busy && !running && current.cooldownUntil <= System.currentTimeMillis()) { start() }
             else SyncRow(stringResource(R.string.library_sync_refresh), immersive, enabled = !busy) { action(listOf("spotify", "ytmusic")) { LibrarySyncRuntime.refresh() } }
+            SyncRow("Start over", immersive, enabled = !busy) { confirmReset = true }
         }
         sections += "options" to {
             SyncToggle(stringResource(R.string.library_sync_fast_title), current.fast, immersive, !busy, detail = stringResource(R.string.library_sync_fast_detail)) { value ->

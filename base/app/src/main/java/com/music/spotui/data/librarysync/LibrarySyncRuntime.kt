@@ -80,6 +80,14 @@ object LibrarySyncRuntime {
         database.sync().job()?.let { database.sync().save(it.copy(paused = false)) }
     }
 
+    suspend fun reset() = withContext(NonCancellable) {
+        running?.cancelAndJoin()
+        lock.withLock {
+            WorkManager.getInstance(Graph.app).cancelUniqueWork("library-backup")
+            database.clearAllTables()
+        }
+    }
+
     suspend fun refresh() = lock.withLock {
         LibrarySyncEngine.refresh(database, System.currentTimeMillis())
         database.sync().job()?.let { database.sync().save(it.copy(paused = false)) }

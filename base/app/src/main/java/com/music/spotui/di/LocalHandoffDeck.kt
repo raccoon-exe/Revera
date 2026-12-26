@@ -15,7 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * handoff promotes an already-buffered stream and fades it in without a dead-air pause.
  */
 internal object LocalHandoffDeck {
-    const val PREBUFFER_TIMEOUT_MS = 1_500L
+    const val PREBUFFER_TIMEOUT_MS = 4_500L
     const val RAMP_MS = 140L
     const val SEEK_TOLERANCE_MS = 250L
 
