@@ -139,6 +139,7 @@ class SpotifyFirstRouteTest {
                 events += "prebuffer-start:$source" to testScheduler.currentTime
                 delay(400)
                 events += "prebuffer-ready:$source" to testScheduler.currentTime
+                true
             },
             handoff = { source -> events += "pause:$source" to testScheduler.currentTime; 900L },
             isCurrent = { true },
@@ -156,6 +157,22 @@ class SpotifyFirstRouteTest {
         )
     }
 
+    @Test fun failedPrebufferNeverPausesSpotifyOrStartsLocal() = runTest {
+        var paused = false
+        var local = false
+        spotifyFirstRoute(
+            startSpotify = {},
+            resolve = { "preferred" },
+            awaitPlaying = { true },
+            prebuffer = { delay(300); false },
+            handoff = { paused = true; 300L },
+            isCurrent = { true },
+            startLocal = { _, _ -> local = true },
+        )
+        assertTrue(!paused)
+        assertTrue(!local)
+    }
+
     @Test fun supersededDuringPrebufferNeverPausesSpotifyOrStartsLocal() = runTest {
         var current = true
         val ready = CompletableDeferred<Unit>()
@@ -164,7 +181,7 @@ class SpotifyFirstRouteTest {
                 startSpotify = {},
                 resolve = { "preferred" },
                 awaitPlaying = { true },
-                prebuffer = { ready.await() },
+                prebuffer = { ready.await(); true },
                 handoff = { error("stale request paused Spotify after prebuffer") },
                 isCurrent = { current },
                 startLocal = { _, _ -> error("stale request started local after prebuffer") },

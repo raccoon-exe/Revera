@@ -15,7 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * handoff promotes an already-buffered stream and fades it in without a dead-air pause.
  */
 internal object LocalHandoffDeck {
-    const val PREBUFFER_TIMEOUT_MS = 4_500L
+    const val PREBUFFER_TIMEOUT_MS = 5_000L
     const val RAMP_MS = 140L
     const val SEEK_TOLERANCE_MS = 250L
 
@@ -148,27 +148,34 @@ internal object LocalHandoffDeck {
         continues: Boolean,
         isOnline: () -> Boolean,
         withRemoteQueue: (List<LocalTrack>, Int) -> Pair<List<LocalTrack>, List<LocalTrack>>,
+        shuffleOrder: (List<LocalTrack>, Int) -> List<LocalTrack>,
         fallbackPlay: () -> Unit,
-        attach: (warm: ExoPlayer, all: List<LocalTrack>, start: Int) -> Unit,
+        attach: (warm: ExoPlayer, all: List<LocalTrack>, remote: List<LocalTrack>, start: Int, unshuffled: List<LocalTrack>?) -> Unit,
         buildItem: (LocalTrack) -> androidx.media3.common.MediaItem,
         configure: (warm: ExoPlayer) -> Unit,
         isCurrent: (ExoPlayer) -> Boolean,
         setMixGain: (ExoPlayer, Float) -> Unit,
         afterStart: (ExoPlayer, Long) -> Unit,
     ) {
+        if (Looper.myLooper() != handler.looper) {
+            handler.post {
+                promote(
+                    handler, list, index, shuffle, context, contextUri, startMs, continues,
+                    isOnline, withRemoteQueue, shuffleOrder, fallbackPlay, attach, buildItem,
+                    configure, isCurrent, setMixGain, afterStart,
+                )
+            }
+            return
+        }
         val start = if (list.isEmpty()) 0 else index.coerceIn(0, list.lastIndex)
         val warm = if (list.isEmpty()) null else takeReady(handler, list[start].id.toString())
-        val (all, remote) = if (
-            warm == null ||
-            shuffle ||
-            list.singleOrNull()?.isRadio == true ||
-            !isOnline()
-        ) {
+        val isStation = list.singleOrNull()?.isRadio == true
+        val (withRemote, remote) = if (warm == null || isStation || !isOnline()) {
             list to emptyList()
         } else {
             withRemoteQueue(list, start)
         }
-        if (warm == null || list.isEmpty() || shuffle || remote.isNotEmpty()) {
+        if (warm == null || list.isEmpty()) {
             warm?.let {
                 it.stop()
                 it.release()
@@ -176,10 +183,14 @@ internal object LocalHandoffDeck {
             fallbackPlay()
             return
         }
-        attach(warm, all, start)
-        val items = all.map(buildItem)
-        if (start > 0) warm.addMediaItems(0, items.subList(0, start))
-        if (start + 1 < items.size) warm.addMediaItems(items.subList(start + 1, items.size))
+        val whole = shuffle && !isStation && withRemote.size > 1
+        val order = if (whole) shuffleOrder(withRemote, start) else withRemote
+        val activeIndex = if (whole) 0 else start
+        val unshuffled = if (whole) withRemote else null
+        attach(warm, order, remote, activeIndex, unshuffled)
+        val items = order.map(buildItem)
+        if (activeIndex > 0) warm.addMediaItems(0, items.subList(0, activeIndex))
+        if (activeIndex + 1 < items.size) warm.addMediaItems(items.subList(activeIndex + 1, items.size))
         warm.shuffleModeEnabled = false
         configure(warm)
         val target = startMs.coerceAtLeast(0L)

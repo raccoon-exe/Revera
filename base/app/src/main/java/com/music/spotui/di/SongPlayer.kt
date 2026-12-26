@@ -1975,7 +1975,7 @@ object SongPlayer {
                         }
                         matched != null
                     },
-                    prebuffer = { answer -> if (current() && answer.stream.webVideoId == null && answer.index in answer.tracks.indices) LocalPlayer.prebufferForHandoff(answer.tracks[answer.index], (api.player.state.value?.takeIf { it.item?.uri == uri }?.positionAt(System.currentTimeMillis()) ?: 0L) + 300L) },
+                    prebuffer = { answer -> if (!current()) false else if (answer.stream.webVideoId != null) true else if (answer.index in answer.tracks.indices) LocalPlayer.prebufferForHandoff(answer.tracks[answer.index], (api.player.state.value?.takeIf { it.item?.uri == uri }?.positionAt(System.currentTimeMillis()) ?: 0L) + 300L, answer.stream) else false },
                     handoff = { answer ->
                         transportLock.withLock {
                             val spotify = MyspotiRuntime.spotify.player
@@ -2025,7 +2025,7 @@ object SongPlayer {
                     },
                 )
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (e: Exception) { Log.w(TAG, "Spotify-first handoff failed: ${e.javaClass.simpleName}") } finally { if (ownsRequest()) LocalPlayer.releaseHandoffDeck() }
+            catch (e: Exception) { Log.w(TAG, "Spotify-first handoff failed: ${e.javaClass.simpleName}") } finally { ExtensionAudio.clearHandoff(trackId); if (ownsRequest()) LocalPlayer.releaseHandoffDeck() }
         }
         return true
     }

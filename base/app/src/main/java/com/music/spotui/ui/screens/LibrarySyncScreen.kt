@@ -36,7 +36,7 @@ fun LibrarySyncScreen(immersive: Boolean = false, back: () -> Unit) {
     var source by remember { mutableStateOf("spotify") }
     var likes by remember { mutableStateOf(true) }
     var fast by remember { mutableStateOf(false) }
-    var restricted by remember { mutableStateOf(true) }
+    var restricted by remember { mutableStateOf(false) }
     var playlists by remember { mutableStateOf<List<app.myspoti.api.Playlist>>(emptyList()) }
     var selected by remember { mutableStateOf(setOf<String>()) }
     var verified by remember { mutableStateOf(false) }
@@ -207,7 +207,10 @@ fun LibrarySyncScreen(immersive: Boolean = false, back: () -> Unit) {
         }
         sections += "create" to {
             SyncRow(stringResource(R.string.library_sync_create), immersive, enabled = verified && !busy && (likes || selected.isNotEmpty())) {
-                action(listOf("spotify", "ytmusic")) { LibrarySyncRuntime.create(source, likes, fast, restricted, playlists.filter { it.uri in selected }) }
+                action(listOf("spotify", "ytmusic")) {
+                    LibrarySyncRuntime.create(source, likes, fast, restricted, playlists.filter { it.uri in selected })
+                    withContext(Dispatchers.Main) { ctx.startForegroundService(Intent(ctx, LibrarySyncService::class.java)) }
+                }
             }
         }
     }
@@ -233,6 +236,10 @@ fun LibrarySyncScreen(immersive: Boolean = false, back: () -> Unit) {
                     color = if (immersive) Immersive.Text else AppText)
                 Text(stringResource(status), color = if (immersive) Immersive.TextSecondary else AppMuted,
                     style = if (immersive) Immersive.Caption else MaterialTheme.typography.bodySmall)
+                if (!running && !current.finished && !current.paused) {
+                    val reason = LibrarySyncRuntime.blockedReason(current)
+                    if (reason != null) Text(reason, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                }
                 if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
                 val labels = listOf(R.string.library_sync_count_snapshot, R.string.library_sync_count_found,
                     R.string.library_sync_count_applied, R.string.library_sync_count_missing)
@@ -251,7 +258,8 @@ fun LibrarySyncScreen(immersive: Boolean = false, back: () -> Unit) {
         }
         sections += "controls" to {
             SyncRow(stringResource(if (current.paused) R.string.library_sync_resume else R.string.library_sync_pause), immersive, enabled = !busy) {
-                action(if (current.paused) requiredServices(current) else emptyList()) { if (current.paused) LibrarySyncRuntime.resume() else LibrarySyncRuntime.pause() }
+                if (current.paused) start()
+                else action { LibrarySyncRuntime.pause() }
             }
             if (!current.finished) SyncRow(stringResource(R.string.library_sync_now), immersive,
                 enabled = !busy && !running && current.cooldownUntil <= System.currentTimeMillis()) { start() }

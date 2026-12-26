@@ -11,7 +11,7 @@ internal suspend fun <T : Any> spotifyFirstRoute(
     handoff: suspend (T) -> Long?,
     isCurrent: () -> Boolean,
     startLocal: (T, Long) -> Unit,
-    prebuffer: suspend (T) -> Unit = {},
+    prebuffer: suspend (T) -> Boolean = { true },
 ) = coroutineScope {
     startSpotify()
     if (!isCurrent()) return@coroutineScope
@@ -26,8 +26,7 @@ internal suspend fun <T : Any> spotifyFirstRoute(
         buffered.cancel()
         return@coroutineScope
     }
-    buffered.await()
-    if (!isCurrent()) return@coroutineScope
+    if (!buffered.await() || !isCurrent()) return@coroutineScope
     val position = handoff(answer) ?: return@coroutineScope
     if (isCurrent()) startLocal(answer, position)
 }
